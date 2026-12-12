@@ -1,0 +1,67 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: codesync-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASS:-codesync_root_pass}
+      MYSQL_DATABASE: ${DB_NAME:-codesync_db}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.php
+    container_name: codesync-web
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-codesync_db}
+      DB_USER: root
+      DB_PASS: ${DB_PASS:-codesync_root_pass}
+      JWT_SECRET: ${JWT_SECRET:-codesync_is207_super_secret_key_change_in_prod_2026}
+      RELAY_WS_URL: ${RELAY_WS_URL:-ws://127.0.0.1:8765/ws}
+      RELAY_HTTP_URL: http://relay:8765
+      MAIL_MODE: ${MAIL_MODE:-log}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+    ports:
+      - "8000:80"
+    volumes:
+      - ./storage/mail_logs:/var/www/html/storage/mail_logs
+
+  relay:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.relay
+    container_name: codesync-relay
+    restart: unless-stopped
+    environment:
+      RELAY_HOST: 0.0.0.0
+      RELAY_PORT: 8765
+      JWT_SECRET: ${JWT_SECRET:-codesync_is207_super_secret_key_change_in_prod_2026}
+      RELAY_STATE_DIR: /data/relay_state
+      ROOM_IDLE_TTL_MS: 1800000
+    ports:
+      - "8765:8765"
+    volumes:
+      - relay_state:/data/relay_state
+
+volumes:
+  mysql_data:
+  relay_state:

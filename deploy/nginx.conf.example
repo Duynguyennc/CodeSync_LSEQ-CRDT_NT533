@@ -1,0 +1,35 @@
+server {
+    listen 80;
+    server_name codesync.example.com;
+
+    root /var/www/codesync/public;
+    index index.php;
+
+    # Route all PHP requests through front controller public/index.php
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    # WebSocket Relay reverse proxy
+    location /ws {
+        proxy_pass http://127.0.0.1:8765/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 3600s;
+    }
+
+    # PHP-FPM handler
+    location ~ \.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:/run/php/php8.2-fpm.sock;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    }
+
+    # Block direct access to sensitive files and dotfiles
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}

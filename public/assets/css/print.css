@@ -1,0 +1,53 @@
+/* Print Stylesheet cho tinh nang In an ma nguon va Bao cao thong ke */
+body {
+  background: #ffffff;
+  color: #111827;
+  font-family: "Segoe UI", Arial, sans-serif;
+  margin: 0;
+  padding: 24px;
+}
+
+.print-sheet {
+  max-width: 960px;
+  margin: 0 auto;
+  background: #ffffff;
+}
+
+.code-print-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 12.5px;
+  border: 1px solid #cbd5e1;
+}
+
+.code-print-table td {
+  padding: 2px 8px;
+  vertical-align: top;
+}
+
+.code-print-table .ln {
+  width: 44px;
+  text-align: right;
+  color: #64748b;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  user-select: none;
+}
+
+.code-print-table .src {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    padding: 0;
+  }
+  .print-sheet {
+    max-width: 100%;
+  }
+}

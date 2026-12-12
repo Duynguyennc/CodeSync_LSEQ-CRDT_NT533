@@ -1,0 +1,173 @@
+/* CodeSync Main Stylesheet */
+:root {
+  --cs-navy: #0f172a;
+  --cs-slate: #1e293b;
+  --cs-blue: #2563eb;
+  --cs-indigo: #4f46e5;
+}
+
+body {
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+main {
+  flex: 1;
+}
+
+.navbar-codesync {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hero-gradient {
+  background: radial-gradient(circle at top right, rgba(37, 99, 235, 0.14), transparent 55%),
+              linear-gradient(135deg, #0f172a 0%, #1e293b 70%, #1e1b4b 100%);
+  color: #f8fafc;
+}
+
+.card-room {
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  border: 1px solid #e2e8f0;
+}
+
+.card-room:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+}
+
+.code-font {
+  font-family: "Consolas", "Fira Code", "Courier New", monospace;
+}
+
+/* CodeMirror sizing inside editor */
+.CodeMirror {
+  height: 540px;
+  font-family: "Consolas", "Fira Code", "Courier New", monospace;
+  font-size: 14px;
+  line-height: 1.55;
+  border-radius: 0 0 8px 8px;
+}
+
+/* Admin Sidebar (SB-Admin 2 Inspired) */
+.admin-wrapper {
+  display: flex;
+  min-height: 100vh;
+}
+
+.admin-sidebar {
+  width: 250px;
+  background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.admin-sidebar .nav-link {
+  color: #cbd5e1;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.admin-sidebar .nav-link:hover,
+.admin-sidebar .nav-link.active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #ffffff;
+}
+
+.admin-content {
+  flex: 1;
+  background-color: #f1f5f9;
+  overflow-x: hidden;
+}
+
+@media (max-width: 991.98px) {
+  .admin-wrapper {
+    flex-direction: column;
+  }
+  .admin-sidebar {
+    width: 100%;
+  }
+}
+
+/* Remote Cursors & Selections inside CodeMirror */
+.cs-remote-cursor {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1.2em;
+  border-left: 2px solid #38bdf8;
+  vertical-align: text-bottom;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.cs-remote-cursor-label {
+  position: absolute;
+  top: -1.35em;
+  left: -2px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #0f172a;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.cs-remote-selection {
+  border-radius: 2px;
+}
+
+/* Snapshot Line Diff Modal */
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "Consolas", "Fira Code", "Courier New", monospace;
+  font-size: 12.5px;
+}
+
+.diff-table td {
+  padding: 2px 8px;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-table .diff-ln {
+  width: 44px;
+  text-align: right;
+  color: #64748b;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  user-select: none;
+}
+
+.diff-table .diff-sign {
+  width: 24px;
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+
+.diff-row-add {
+  background-color: #dcfce7;
+  color: #14532d;
+}
+
+.diff-row-del {
+  background-color: #fee2e2;
+  color: #7f1d1d;
+}
+
+.diff-row-ctx {
+  background-color: #ffffff;
+  color: #334155;
+}
