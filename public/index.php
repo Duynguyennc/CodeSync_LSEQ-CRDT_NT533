@@ -60,7 +60,7 @@ $router->get('/invitations/accept', [RoomController::class, 'acceptInvitation'])
 $router->post('/invitations/{id}/decline', [RoomController::class, 'declineInvitation']);
 
 // AJAX / JSON API
-$router->get('/api/rooms/search', [ApiController::class, 'searchRooms']);
+$router->get('/api/rooms/search', [ApiControllers::class, 'searchRooms']);
 $router->get('/api/users/search', [ApiController::class, 'searchUsers']);
 $router->get('/api/rooms/{code}/ws-token', [ApiController::class, 'issueWsToken']);
 $router->get('/api/rooms/{code}/snapshots', [ApiController::class, 'listSnapshots']);
@@ -74,6 +74,7 @@ $router->get('/api/admin/rooms', [ApiController::class, 'adminSearchRooms']);
 // Admin
 $router->get('/admin', [AdminController::class, 'dashboard']);
 $router->get('/admin/print-report', [AdminController::class, 'printReport']);
+$router->get('/admin/benchmarks', [AdminController::class, 'benchmarks']);
 $router->get('/admin/users', [AdminController::class, 'users']);
 $router->post('/admin/users/create', [AdminController::class, 'createUser']);
 $router->post('/admin/users/{id}/toggle', [AdminController::class, 'toggleUserStatus']);

@@ -22,6 +22,11 @@
             <i class="bi bi-speedometer2 me-2"></i>Tổng quan &amp; Thống kê
           </a>
         </li>
+	<li class="nav-item">
+          <a href="<?= e(url('admin/benchmarks')) ?>" class="nav-link <?= $path === '/admin/benchmarks' ? 'active' : '' ?>">
+            <i class="bi bi-bar-chart-line me-2"></i>Kiểm thử hiệu năng
+	  </a>
+	</li>
         <li class="nav-item">
           <a href="<?= e(url('admin/users')) ?>" class="nav-link <?= str_starts_with($path, '/admin/users') ? 'active' : '' ?>">
             <i class="bi bi-people me-2"></i>Người dùng

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeSync Benchmark</title>
+<h1>CodeSync Benchmark · Bob</h1>
+<p id="status" role="status">Đang kết nối…</p>
+<p>Giữ trang này mở đến khi PowerShell in kết quả.</p>
+<script src="./assets/js/crdt_lseq.js"></script>
+<script>
+'use strict';
+
+const status = document.getElementById('status');
+const key = location.hash.slice(1);
+const baseUrl = `ws://${location.hostname}`;
+const { CRDTEngine } = window.CodeSyncCRDT;
+
+function send(ws, data) {
+  const json = JSON.stringify(data);
+  ws.send(json);
+  return new TextEncoder().encode(json).length;
+}
+
+function connect(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const queue = [];
+    let pending;
+
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      if (pending && pending.matches(msg)) pending.finish(null, msg);
+      else queue.push(msg);
+    });
+    ws.addEventListener('close', () => {
+      if (pending) pending.finish(new Error('WebSocket đã đóng.'));
+    });
+    ws.addEventListener('error', () => {
+      reject(new Error('Không kết nối được WebSocket.'));
+    }, { once: true });
+
+    ws.addEventListener('open', () => resolve({
+      ws,
+      next(matches) {
+        const index = queue.findIndex(matches);
+        if (index >= 0) return Promise.resolve(queue.splice(index, 1)[0]);
+        if (ws.readyState !== WebSocket.OPEN) {
+          return Promise.reject(new Error('WebSocket đã đóng.'));
+        }
+
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => pending.finish(new Error('Hết thời gian chờ.')), 12000);
+          pending = {
+            matches,
+            finish(error, msg) {
+              clearTimeout(timer);
+              pending = null;
+              if (error) reject(error);
+              else resolve(msg);
+            },
+          };
+        });
+      },
+    }), { once: true });
+  });
+}
+
+async function sync(link, from = 0, epoch = null) {
+  send(link.ws, { relay_cmd: 'sync', from_offset: from, epoch });
+  return link.next((msg) => msg.relay_cmd === 'sync_batch');
+}
+
+function apply(doc, packet) {
+  const op = typeof packet === 'string' ? JSON.parse(packet) : packet;
+  if (!doc.applyRemoteOp(op)) throw new Error('Bob không áp dụng được thao tác.');
+}
+
+async function main() {
+  if (!key) throw new Error('Mở URL có mã sau dấu # do máy tính cung cấp.');
+
+  const control = await connect(`${baseUrl}:8877/benchmark?key=${encodeURIComponent(key)}`);
+  let link, doc, token, initial, expected, queued;
+  let completed = 0;
+  status.textContent = 'Đã kết nối. Đang kiểm thử…';
+
+  control.ws.addEventListener('close', () => {
+    link?.ws.close();
+    status.textContent = `Đã ngắt kết nối. ${completed} lượt hoàn thành. Xem kết quả trên PowerShell.`;
+  });
+
+  while (control.ws.readyState === WebSocket.OPEN) {
+    const request = await control.next(() => true).catch(() => null);
+    if (!request) break;
+
+    const { id, type, data } = request;
+    let bytes = 0;
+    try {
+      if (type === 'setup') {
+        link?.ws.close();
+        token = data.token;
+        link = await connect(`${baseUrl}:8876/ws?token=${encodeURIComponent(token)}`);
+        initial = await sync(link);
+        if (!initial.initialized) throw new Error('Phòng benchmark chưa khởi tạo.');
+
+        doc = new CRDTEngine('Bob');
+        doc.loadBaseSnapshot(initial.base_snapshot);
+        expected = 'A'.repeat(25) + initial.base_snapshot.slice(25, -25) + 'B'.repeat(25);
+      } else if (type === 'online') {
+        if (data.delay) await new Promise((resolve) => setTimeout(resolve, data.delay));
+        for (let i = 0; i < 100; i++) {
+          const msg = await link.next((m) => Boolean(m.payload));
+          apply(doc, msg.payload);
+        }
+      } else if (type === 'disconnect') {
+        await new Promise((resolve) => {
+          link.ws.addEventListener('close', resolve, { once: true });
+          link.ws.close();
+        });
+
+        queued = [];
+        for (let i = 0; i < 25; i++) {
+          const index = data.size - 1 - i;
+          queued.push(doc.localDelete(index), doc.localInsert('B', index));
+        }
+      } else if (type === 'reconnect') {
+        link = await connect(`${baseUrl}:8876/ws?token=${encodeURIComponent(token)}`);
+        const batch = await sync(link, initial.current_offset, initial.epoch);
+        if (batch.epoch !== initial.epoch || batch.packets.length !== 50) {
+          throw new Error('Gói đồng bộ không khớp với kịch bản.');
+        }
+        if (data.delay) await new Promise((resolve) => setTimeout(resolve, data.delay));
+        for (const packet of batch.packets) apply(doc, packet);
+        for (const packet of queued) bytes += send(link.ws, packet);
+      } else {
+        throw new Error(`Yêu cầu không hợp lệ: ${type}`);
+      }
+
+      send(control.ws, { id, matches: doc.getText() === expected, bytes });
+      if (type === 'online' || type === 'reconnect') {
+        status.textContent = `Đã xử lý ${++completed} lượt.`;
+      }
+    } catch (err) {
+      if (control.ws.readyState === WebSocket.OPEN) {
+        send(control.ws, { id, error: err.message });
+      }
+      status.textContent = err.message;
+    }
+  }
+}
+
+main().catch((err) => { status.textContent = err.message; });
+</script>
+</html>

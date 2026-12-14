@@ -38,6 +38,50 @@ class AdminController extends Controller
             'relayHealth' => $relayHealth,
         ], 'admin');
     }
+    public function benchmarks(): void
+{
+    Auth::requireAdmin();
+
+    $files = [
+        'Online · 2 client · 1 thao tác mỗi lượt' => 'online-summary.json',
+        'Offline rồi kết nối lại · 2 client · 2 thao tác mỗi lượt' => 'offline-summary.json',
+    ];
+    foreach (glob(STORAGE_PATH . '/benchmarks/matrix-*.json') ?: [] as $path) {
+    $file = basename($path);
+    if (!preg_match('/^matrix-(local|lan|iphone-wifi|iphone-cell)-(online|offline)-(\d+)-(\d+)ms\.json$/', $file, $m)) {
+        continue;
+    }
+
+    $network = match ($m[1]) {
+        'local' => 'Cùng máy',
+        'lan' => 'Qua LAN',
+        'iphone-wifi' => 'Windows ↔ iPhone qua Wi-Fi',
+        'iphone-cell' => 'Windows qua Wi-Fi ↔ iPhone qua 4G/5G',
+    };
+
+    $scenario = $m[2] === 'online' ? 'Online' : 'Offline rồi kết nối lại';
+    $chars = number_format((int) $m[3], 0, ',', '.');
+    $files["$network · $scenario · $chars ký tự · 100 thao tác · trễ giả lập {$m[4]} ms"] = $file;
+}
+        foreach ([2, 5, 10, 20, 50] as $clients) {
+        $file = "many-local-$clients.json";
+        if (is_readable(STORAGE_PATH . '/benchmarks/' . $file)) {
+            $files["Cùng máy · $clients client · 10.000 ký tự · 100 thao tác"] = $file;
+        }
+    }
+    $reports = [];
+    foreach ($files as $title => $file) {
+        $path = STORAGE_PATH . '/benchmarks/' . $file;
+        $raw = is_readable($path) ? file_get_contents($path) : false;
+        $data = $raw === false ? null : json_decode($raw, true);
+        $reports[$title] = is_array($data) ? $data : null;
+    }
+
+    $this->view('admin/benchmarks', [
+        'pageTitle' => 'Kiểm thử hiệu năng',
+        'reports' => $reports,
+    ], 'admin');
+}
 
     public function printReport(): void
     {
