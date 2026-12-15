@@ -50,6 +50,16 @@
     return true;
   }
 
+  function hashString32(str) {
+    let hash = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      hash ^= s.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
   class LSEQAllocator {
     constructor(baseBit = 4, step = 10) {
       this.baseBit = baseBit;
@@ -74,7 +84,7 @@
       return (hash >>> 0) % 2 === 0 ? '+' : '-';
     }
 
-    allocateBetween(leftPos, rightPos) {
+    allocateBetween(leftPos, rightPos, preferredStrategy = null) {
       let depth = 0;
       const prefix = [];
 
@@ -92,7 +102,7 @@
         const diff = rVal - lVal;
         if (diff > 1) {
           const stepVal = Math.min(this.step, diff - 1);
-          const strategy = this._strategyForPrefix(prefix, depth);
+          const strategy = preferredStrategy || this._strategyForPrefix(prefix, depth);
           const offset = Math.floor(Math.random() * stepVal) + 1;
           const newVal = strategy === '+' ? lVal + offset : rVal - offset;
           return prefix.concat([newVal]);
@@ -100,6 +110,23 @@
         prefix.push(lVal);
         depth += 1;
       }
+    }
+
+    /**
+     * Cap phat nhanh con rieng cho mot chuoi go lien tiep (Burst-Scoped Sub-tree Allocation)
+     * giup giam thieu hien tuong xen ke ky tu (Interleaving) khi nhieu client go dong thoi tai 1 vi tri.
+     */
+    allocateBurstAnchor(leftPos, rightPos, siteId) {
+      const basePos = this.allocateBetween(leftPos, rightPos);
+      if (basePos.length >= 32) {
+        return { pos: basePos, ceiling: null };
+      }
+      const laneMax = this.maxVal(basePos.length);
+      const siteBucket = 1 + (hashString32(siteId) % (laneMax - 2));
+      return {
+        pos: basePos.concat([siteBucket]),
+        ceiling: basePos.concat([siteBucket + 1]),
+      };
     }
 
     /**
@@ -171,6 +198,8 @@
         is_deleted: true,
       };
       this.atoms = [this.sentinelStart, this.sentinelEnd];
+      this._lastLocalInsertPos = null;
+      this._burstCeilingPos = null;
     }
 
     /**
@@ -180,6 +209,8 @@
     loadBaseSnapshot(text) {
       const normalized = String(text || '').replace(/\r\n/g, '\n');
       this.atoms = [this.sentinelStart, this.sentinelEnd];
+      this._lastLocalInsertPos = null;
+      this._burstCeilingPos = null;
       if (!normalized.length) return;
 
       const positions = this.allocator.allocateDeterministicArray(normalized.length);
@@ -237,7 +268,27 @@
         rightPos = visible[visualIndex].pos;
       }
 
-      const newPos = this.allocator.allocateBetween(leftPos, rightPos);
+      let newPos;
+      const isContinuingBurst =
+        this._lastLocalInsertPos !== null &&
+        this._burstCeilingPos !== null &&
+        comparePos(leftPos, this._lastLocalInsertPos) === 0 &&
+        comparePos(leftPos, this._burstCeilingPos) < 0;
+
+      if (isContinuingBurst) {
+        const effectiveRightPos =
+          comparePos(this._burstCeilingPos, rightPos) < 0
+            ? this._burstCeilingPos
+            : rightPos;
+        newPos = this.allocator.allocateBetween(leftPos, effectiveRightPos, '+');
+      } else {
+        const anchor = this.allocator.allocateBurstAnchor(leftPos, rightPos, this.siteId);
+        newPos = anchor.pos;
+        this._burstCeilingPos = anchor.ceiling;
+      }
+
+      this._lastLocalInsertPos = newPos.slice();
+
       const newAtom = {
         pos: newPos,
         site_id: this.siteId,
@@ -269,6 +320,8 @@
       const targetAtom = visible[visualIndex];
       targetAtom.is_deleted = true;
       this.clock += 1;
+      this._lastLocalInsertPos = null;
+      this._burstCeilingPos = null;
 
       return {
         action: 'delete',

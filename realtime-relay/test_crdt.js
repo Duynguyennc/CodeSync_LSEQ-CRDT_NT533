@@ -113,4 +113,53 @@ const { CRDTEngine, LSEQAllocator, comparePos, computeDiff } = require('../publi
   assert.ok(maxDepth < 50, `Expected bounded depth under LSEQ-hash, got ${maxDepth}`);
 }
 
+// 5. Burst-scoped sub-tree allocation prevents character interleaving on concurrent offline typing
+{
+  for (let round = 0; round < 30; round++) {
+    const alice = new CRDTEngine(`Alice_${round}`, 4);
+    const bob = new CRDTEngine(`Bob_${round}`, 4);
+
+    // Seed shared prefix "hello huy"
+    const seedOps = [];
+    const baseText = 'hello huy';
+    for (let i = 0; i < baseText.length; i++) {
+      const op = alice.localInsert(baseText[i], i);
+      seedOps.push(op);
+      bob.applyRemoteOp(op);
+    }
+    assert.strictEqual(alice.getText(), baseText);
+    assert.strictEqual(bob.getText(), baseText);
+
+    // Offline concurrent bursts at the exact same position (index 9)
+    const aliceSuffix = ' hieu nha';
+    const bobSuffix = ' duc nha';
+    const aliceOps = [];
+    const bobOps = [];
+
+    for (let i = 0; i < aliceSuffix.length; i++) {
+      const op = alice.localInsert(aliceSuffix[i], baseText.length + i);
+      assert.ok(op.atom.pos.length <= 64, 'pos length must fit relay validator');
+      aliceOps.push(op);
+    }
+    for (let i = 0; i < bobSuffix.length; i++) {
+      const op = bob.localInsert(bobSuffix[i], baseText.length + i);
+      assert.ok(op.atom.pos.length <= 64, 'pos length must fit relay validator');
+      bobOps.push(op);
+    }
+
+    // Reconnect and exchange operations
+    bobOps.forEach((op) => alice.applyRemoteOp(op));
+    aliceOps.forEach((op) => bob.applyRemoteOp(op));
+
+    assert.strictEqual(alice.getText(), bob.getText(), 'Both clients must converge');
+    const finalText = alice.getText();
+    const expectedA = 'hello huy hieu nha duc nha';
+    const expectedB = 'hello huy duc nha hieu nha';
+    assert.ok(
+      finalText === expectedA || finalText === expectedB,
+      `Round ${round}: expected non-interleaved phrase, got "${finalText}"`
+    );
+  }
+}
+
 console.log('[OK] All JS CRDT LSEQ unit tests passed!');
