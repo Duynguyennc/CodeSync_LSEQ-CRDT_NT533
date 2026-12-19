@@ -19,7 +19,18 @@ function url(string $path = ''): string
 
 function asset(string $path): string
 {
-    return url('assets/' . ltrim($path, '/'));
+    $clean = ltrim($path, '/');
+    $assetUrl = url('assets/' . $clean);
+    if (defined('PUBLIC_PATH')) {
+        $diskPath = PUBLIC_PATH . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $clean);
+        if (is_file($diskPath)) {
+            $mtime = @filemtime($diskPath);
+            if ($mtime !== false) {
+                $assetUrl .= '?v=' . $mtime;
+            }
+        }
+    }
+    return $assetUrl;
 }
 
 function fullUrl(string $path = ''): string

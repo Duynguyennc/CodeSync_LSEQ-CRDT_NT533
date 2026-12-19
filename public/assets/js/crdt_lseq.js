@@ -121,11 +121,21 @@
       if (basePos.length >= 32) {
         return { pos: basePos, ceiling: null };
       }
-      const laneMax = this.maxVal(basePos.length);
-      const siteBucket = 1 + (hashString32(siteId) % (laneMax - 2));
+      const laneMax1 = this.maxVal(basePos.length);
+      const bucket1 = 1 + (hashString32(siteId) % (laneMax1 - 2));
+
+      if (basePos.length <= 30) {
+        const laneMax2 = this.maxVal(basePos.length + 1);
+        const bucket2 = 1 + (hashString32(`${siteId}:lane2`) % (laneMax2 - 2));
+        return {
+          pos: basePos.concat([bucket1, bucket2]),
+          ceiling: basePos.concat([bucket1, bucket2 + 1]),
+        };
+      }
+
       return {
-        pos: basePos.concat([siteBucket]),
-        ceiling: basePos.concat([siteBucket + 1]),
+        pos: basePos.concat([bucket1]),
+        ceiling: basePos.concat([bucket1 + 1]),
       };
     }
 
