@@ -60,7 +60,7 @@ $router->get('/invitations/accept', [RoomController::class, 'acceptInvitation'])
 $router->post('/invitations/{id}/decline', [RoomController::class, 'declineInvitation']);
 
 // AJAX / JSON API
-$router->get('/api/rooms/search', [ApiControllers::class, 'searchRooms']);
+$router->get('/api/rooms/search', [ApiController::class, 'searchRooms']);
 $router->get('/api/users/search', [ApiController::class, 'searchUsers']);
 $router->get('/api/rooms/{code}/ws-token', [ApiController::class, 'issueWsToken']);
 $router->get('/api/rooms/{code}/snapshots', [ApiController::class, 'listSnapshots']);
