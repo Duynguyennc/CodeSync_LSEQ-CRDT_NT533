@@ -33,6 +33,66 @@ class RoomController extends Controller
         $languageId = (int)($_POST['language_id'] ?? 1);
         $visibility = ($_POST['visibility'] ?? 'private') === 'public' ? 'public' : 'private';
 
+        $importedContent = null;
+        $importedFileName = null;
+        $folderFiles = null;
+        if (isset($_FILES['source_file']) && is_array($_FILES['source_file']) && ($_FILES['source_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $upload = $_FILES['source_file'];
+            if (($upload['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+                $this->flash('danger', 'Không thể tải file lên. Vui lòng thử lại.');
+                $this->redirect('dashboard');
+            }
+            $maxBytes = 512 * 1024;
+            if ((int)($upload['size'] ?? 0) > $maxBytes) {
+                $this->flash('danger', 'File quá lớn (tối đa 512 KB).');
+                $this->redirect('dashboard');
+            }
+            $rawContent = @file_get_contents((string)($upload['tmp_name'] ?? ''));
+            if ($rawContent === false) {
+                $this->flash('danger', 'Không đọc được nội dung file đã tải lên.');
+                $this->redirect('dashboard');
+            }
+            if (str_contains($rawContent, "\0")) {
+                $this->flash('danger', 'Không hỗ trợ file nhị phân. Vui lòng chọn file mã nguồn văn bản (UTF-8).');
+                $this->redirect('dashboard');
+            }
+            if (!mb_check_encoding($rawContent, 'UTF-8')) {
+                $this->flash('danger', 'File phải sử dụng bảng mã UTF-8 hợp lệ.');
+                $this->redirect('dashboard');
+            }
+            if (str_starts_with($rawContent, "\xEF\xBB\xBF")) {
+                $rawContent = substr($rawContent, 3);
+            }
+            $importedContent = str_replace(["\r\n", "\r"], "\n", $rawContent);
+            $importedFileName = basename((string)($upload['name'] ?? 'imported_file'));
+            if ($title === '') {
+                $title = $importedFileName;
+            }
+        } else {
+            $rawFolderJson = trim((string)($_POST['folder_files_json'] ?? ''));
+            if ($rawFolderJson !== '') {
+                if (strlen($rawFolderJson) > 6 * 1024 * 1024) {
+                    $this->flash('danger', 'Dữ liệu thư mục quá lớn (tối đa 6 MB sau khi lọc).');
+                    $this->redirect('dashboard');
+                }
+                $decoded = json_decode($rawFolderJson, true);
+                if (!is_array($decoded) || empty($decoded)) {
+                    $this->flash('danger', 'Dữ liệu thư mục không hợp lệ hoặc không có file mã nguồn nào.');
+                    $this->redirect('dashboard');
+                }
+                if (count($decoded) > 60) {
+                    $this->flash('danger', 'Tối đa 60 file mỗi lần import thư mục khi tạo phòng.');
+                    $this->redirect('dashboard');
+                }
+                $folderFiles = $decoded;
+                if ($title === '') {
+                    $firstPath = str_replace('\\', '/', ltrim((string)($folderFiles[0]['path'] ?? ''), '/'));
+                    $firstParts = array_values(array_filter(explode('/', $firstPath), fn($s) => $s !== ''));
+                    $title = !empty($firstParts) ? $firstParts[0] : 'Imported Folder';
+                }
+            }
+        }
+
         if ($title === '') {
             $this->flash('danger', 'Tên phòng không được để trống.');
             $this->redirect('dashboard');
@@ -53,11 +113,35 @@ class RoomController extends Controller
         $roomCode = $roomModel->generateUniqueCode();
         $roomId = $roomModel->create($roomCode, $title, $description, $languageId, $userId, $visibility);
         $rmModel->upsert($roomId, $userId, 'owner');
+        $fileModel = new RoomFile();
 
-        $starterCode = $this->defaultStarterCode($lang['slug'] ?? 'python', $title);
-        $snapModel->create($roomId, $userId, 'v1.0 - Khởi tạo phòng', $starterCode);
+        if ($folderFiles !== null) {
+            $res = $fileModel->importBatch($roomId, null, $folderFiles, $languageId, $langModel->all(), $userId);
+            if ($res['first_file_id'] !== null) {
+                $snapshotLabel = "v1.0 - Import thư mục ({$res['created']} file)";
+                $snapModel->create($roomId, $userId, $snapshotLabel, (string)$res['first_file_content'], (int)$res['first_file_id']);
+                $this->flash('success', "Đã tạo phòng '{$title}' (Mã: {$roomCode}) — đã import {$res['created']} file từ thư mục.");
+            } else {
+                $starterCode = $this->defaultStarterCode($lang['slug'] ?? 'python', $title);
+                $fileName = 'main' . ($lang['file_ext'] ?? '.txt');
+                $fileId = $fileModel->createNode($roomId, null, $fileName, 'file', $languageId, $starterCode, $userId);
+                $snapModel->create($roomId, $userId, 'v1.0 - Khởi tạo phòng', $starterCode, $fileId);
+                $this->flash('success', "Đã tạo phòng '{$title}' (Mã: {$roomCode}).");
+            }
+        } elseif ($importedContent !== null) {
+            $fileName = $importedFileName ?: ('main' . ($lang['file_ext'] ?? '.txt'));
+            $fileId = $fileModel->createNode($roomId, null, $fileName, 'file', $languageId, $importedContent, $userId);
+            $snapshotLabel = 'v1.0 - Import: ' . mb_substr($importedFileName, 0, 80, 'UTF-8');
+            $snapModel->create($roomId, $userId, $snapshotLabel, $importedContent, $fileId);
+            $this->flash('success', "Đã tạo phòng '{$title}' (Mã: {$roomCode}).");
+        } else {
+            $starterCode = $this->defaultStarterCode($lang['slug'] ?? 'python', $title);
+            $fileName = 'main' . ($lang['file_ext'] ?? '.txt');
+            $fileId = $fileModel->createNode($roomId, null, $fileName, 'file', $languageId, $starterCode, $userId);
+            $snapModel->create($roomId, $userId, 'v1.0 - Khởi tạo phòng', $starterCode, $fileId);
+            $this->flash('success', "Đã tạo phòng '{$title}' (Mã: {$roomCode}).");
+        }
 
-        $this->flash('success', "Đã tạo phòng '{$title}' (Mã: {$roomCode}).");
         $this->redirect('rooms/' . $roomCode);
     }
 
@@ -104,9 +188,24 @@ class RoomController extends Controller
 
         $rmModel = new RoomMember();
         $snapModel = new Snapshot();
+        $fileModel = new RoomFile();
+        $langModel = new Language();
         $members = $rmModel->listMembers((int)$room['id']);
         $snapshots = $snapModel->listByRoom((int)$room['id']);
         $latestSnapshot = $snapModel->getLatestByRoom((int)$room['id']);
+        $defaultCode = $latestSnapshot ? $latestSnapshot['content'] : '';
+
+        $activeFile = $fileModel->ensureDefaultFile($room, $defaultCode);
+        $requestedFileId = isset($_GET['file']) ? (int)$_GET['file'] : 0;
+        if ($requestedFileId > 0) {
+            $cand = $fileModel->findById($requestedFileId);
+            if ($cand && (int)$cand['room_id'] === (int)$room['id'] && $cand['node_type'] === 'file') {
+                $activeFile = $cand;
+            }
+        }
+        $roomFiles = $fileModel->listByRoom((int)$room['id']);
+        $activeFilePath = $fileModel->buildPath((int)$activeFile['id']);
+        $languages = $langModel->all();
 
         $user = Auth::user();
         $displayName = $user ? $user['full_name'] : ('Khách-' . substr(session_id() ?: bin2hex(random_bytes(3)), 0, 4));
@@ -129,7 +228,11 @@ class RoomController extends Controller
             'isArchived' => $isArchived,
             'members' => $members,
             'snapshots' => $snapshots,
-            'initialCode' => $latestSnapshot ? $latestSnapshot['content'] : '',
+            'roomFiles' => $roomFiles,
+            'activeFile' => $activeFile,
+            'activeFilePath' => $activeFilePath,
+            'languages' => $languages,
+            'initialCode' => (string)($activeFile['content'] ?? ''),
             'wsToken' => $wsToken,
             'displayName' => $displayName,
         ]);

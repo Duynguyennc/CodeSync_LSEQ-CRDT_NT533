@@ -12,6 +12,7 @@ USE `codesync_db`;
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `invitations`;
 DROP TABLE IF EXISTS `snapshots`;
+DROP TABLE IF EXISTS `room_files`;
 DROP TABLE IF EXISTS `room_members`;
 DROP TABLE IF EXISTS `rooms`;
 DROP TABLE IF EXISTS `languages`;
@@ -92,10 +93,32 @@ CREATE TABLE `room_members` (
   CONSTRAINT `fk_rm_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Bang snapshots (Lich su phien ban ma nguon)
+-- 6. Bang room_files (Cay thu muc & nhieu file kieu VS Code Explorer trong moi phong)
+CREATE TABLE `room_files` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `room_id` INT UNSIGNED NOT NULL,
+  `parent_id` INT UNSIGNED DEFAULT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `node_type` ENUM('folder', 'file') NOT NULL DEFAULT 'file',
+  `language_id` INT UNSIGNED DEFAULT NULL,
+  `content` LONGTEXT DEFAULT NULL,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_rf_room_parent` (`room_id`, `parent_id`),
+  KEY `idx_rf_language` (`language_id`),
+  CONSTRAINT `fk_rf_room` FOREIGN KEY (`room_id`) REFERENCES `rooms` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_rf_parent` FOREIGN KEY (`parent_id`) REFERENCES `room_files` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_rf_language` FOREIGN KEY (`language_id`) REFERENCES `languages` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT `fk_rf_user` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 7. Bang snapshots (Lich su phien ban ma nguon)
 CREATE TABLE `snapshots` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `room_id` INT UNSIGNED NOT NULL,
+  `file_id` INT UNSIGNED DEFAULT NULL,
   `created_by` INT UNSIGNED NOT NULL,
   `version_label` VARCHAR(100) NOT NULL,
   `content` LONGTEXT NOT NULL,
@@ -103,11 +126,13 @@ CREATE TABLE `snapshots` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_snapshots_room_created` (`room_id`, `created_at`),
+  KEY `idx_snapshots_file` (`file_id`),
   CONSTRAINT `fk_snapshots_room` FOREIGN KEY (`room_id`) REFERENCES `rooms` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_snapshots_file` FOREIGN KEY (`file_id`) REFERENCES `room_files` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_snapshots_user` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 7. Bang invitations (Loi moi cong tac qua email)
+-- 8. Bang invitations (Loi moi cong tac qua email)
 CREATE TABLE `invitations` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `room_id` INT UNSIGNED NOT NULL,

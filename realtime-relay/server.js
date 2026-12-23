@@ -143,7 +143,24 @@ function createRelayServer(options = {}) {
   }
 
   const startedAt = Date.now();
-  const rooms = new Map(); // roomCode -> { clients, baseSnapshot, initialized, packetHistory, lastActivityAt, persistTimer }
+  const rooms = new Map(); // docKey -> { clients, epoch, baseSnapshot, initialized, packetHistory, lastActivityAt, persistTimer }
+  const roomMemberships = new Map(); // roomCode -> Set<ws>
+
+  function getOrCreateMembership(roomCode) {
+    const key = String(roomCode).toLowerCase();
+    if (!roomMemberships.has(key)) {
+      roomMemberships.set(key, new Set());
+    }
+    return roomMemberships.get(key);
+  }
+
+  function makeDocKey(roomCode, fileId) {
+    const base = String(roomCode).toLowerCase();
+    if (Number.isInteger(fileId) && fileId > 0) {
+      return `${base}__f${fileId}`;
+    }
+    return base;
+  }
 
   function getRoomFilePath(roomCode) {
     return path.join(stateDir, `${sanitizeRoomKey(roomCode)}.json`);
@@ -237,35 +254,43 @@ function createRelayServer(options = {}) {
     return rooms.get(key);
   }
 
-  function buildMembersList(room) {
+  function buildMembersList(memberSet) {
     const seen = new Map();
-    for (const client of room.clients) {
+    for (const client of memberSet) {
       if (client.readyState === WebSocket.OPEN && client.meta) {
         seen.set(client.meta.sub + ':' + client.meta.name, {
           client_id: client.meta.clientId,
           name: client.meta.name,
           permission: client.meta.permission,
           color: client.meta.color,
+          file_id: client.meta.fileId || null,
         });
       }
     }
     return Array.from(seen.values());
   }
 
-  function broadcastToRoom(room, msgObj, excludeWs = null) {
+  function broadcastToSet(clientSet, msgObj, excludeWs = null) {
+    if (!clientSet) return;
     const raw = typeof msgObj === 'string' ? msgObj : JSON.stringify(msgObj);
-    for (const peer of room.clients) {
+    for (const peer of clientSet) {
       if (peer !== excludeWs && peer.readyState === WebSocket.OPEN) {
         peer.send(raw);
       }
     }
   }
 
-  function broadcastPresence(room, roomCode) {
-    broadcastToRoom(room, {
+  function broadcastToRoom(room, msgObj, excludeWs = null) {
+    broadcastToSet(room && room.clients, msgObj, excludeWs);
+  }
+
+  function broadcastPresence(roomCode) {
+    const memberSet = roomMemberships.get(roomCode);
+    if (!memberSet) return;
+    broadcastToSet(memberSet, {
       relay_cmd: 'presence',
       room_code: roomCode,
-      members: buildMembersList(room),
+      members: buildMembersList(memberSet),
     });
   }
 
@@ -282,8 +307,8 @@ function createRelayServer(options = {}) {
     const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (parsedUrl.pathname === '/health') {
       let totalConnections = 0;
-      for (const r of rooms.values()) {
-        totalConnections += r.clients.size;
+      for (const memberSet of roomMemberships.values()) {
+        totalConnections += memberSet.size;
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
@@ -291,7 +316,8 @@ function createRelayServer(options = {}) {
           status: 'ok',
           service: 'CodeSync Dumb WebSocket Relay',
           uptime_sec: Math.floor((Date.now() - startedAt) / 1000),
-          active_rooms: rooms.size,
+          active_rooms: roomMemberships.size,
+          active_channels: rooms.size,
           total_connections: totalConnections,
         })
       );
@@ -338,14 +364,19 @@ function createRelayServer(options = {}) {
 
   wss.on('connection', (ws) => {
     const { roomCode, name, permission, clientId, color, sub } = ws.meta;
-    const room = getOrCreateRoom(roomCode);
+    ws.meta.fileId = null;
+    const memberSet = getOrCreateMembership(roomCode);
+    memberSet.add(ws);
+
+    let currentDocKey = makeDocKey(roomCode, null);
+    let room = getOrCreateRoom(currentDocKey);
     room.clients.add(ws);
     room.lastActivityAt = Date.now();
 
     if (!silent) {
-      console.log(`[RELAY:${roomCode}] + '${name}' (${permission}) joined. Peers=${room.clients.size}`);
+      console.log(`[RELAY:${roomCode}] + '${name}' (${permission}) joined. Peers=${memberSet.size}`);
     }
-    broadcastPresence(room, roomCode);
+    broadcastPresence(roomCode);
 
     ws.on('message', (data) => {
       const rawText = data.toString('utf8');
@@ -357,6 +388,69 @@ function createRelayServer(options = {}) {
       }
 
       room.lastActivityAt = Date.now();
+
+      // 0a. Switch active file channel inside the same room without reconnecting WS
+      if (parsed.relay_cmd === 'switch_file') {
+        const nextFileId = Number(parsed.file_id || 0);
+        const normalizedFileId = Number.isInteger(nextFileId) && nextFileId > 0 ? nextFileId : null;
+        const nextDocKey = makeDocKey(roomCode, normalizedFileId);
+
+        if (nextDocKey !== currentDocKey) {
+          room.clients.delete(ws);
+          broadcastToRoom(room, {
+            relay_cmd: 'cursor_leave',
+            room_code: roomCode,
+            client_id: clientId,
+          });
+          if (room.clients.size === 0 && room.packetHistory.length === 0) {
+            if (room.persistTimer) {
+              clearTimeout(room.persistTimer);
+              room.persistTimer = null;
+            }
+            rooms.delete(currentDocKey);
+          }
+
+          currentDocKey = nextDocKey;
+          room = getOrCreateRoom(currentDocKey);
+          room.clients.add(ws);
+          room.lastActivityAt = Date.now();
+          ws.meta.fileId = normalizedFileId;
+          broadcastPresence(roomCode);
+        }
+
+        ws.send(
+          JSON.stringify({
+            relay_cmd: 'file_switched',
+            room_code: roomCode,
+            file_id: normalizedFileId,
+          })
+        );
+        return;
+      }
+
+      // 0b. File tree changed notification (create/rename/delete/import folder)
+      if (parsed.relay_cmd === 'tree_updated') {
+        if (permission === 'viewer') {
+          ws.send(
+            JSON.stringify({
+              relay_cmd: 'error',
+              message: 'Quyền Viewer không được phép thay đổi cây thư mục.',
+            })
+          );
+          return;
+        }
+        broadcastToSet(
+          memberSet,
+          {
+            relay_cmd: 'tree_updated',
+            room_code: roomCode,
+            actor: name,
+            action: String(parsed.action || 'refresh'),
+          },
+          ws
+        );
+        return;
+      }
 
       // 1. Sync request from client (new joiner or reconnect after offline)
       if (parsed.relay_cmd === 'sync') {
@@ -372,6 +466,7 @@ function createRelayServer(options = {}) {
           JSON.stringify({
             relay_cmd: 'sync_batch',
             room_code: roomCode,
+            file_id: ws.meta.fileId,
             epoch: roomEpoch,
             initialized: room.initialized,
             base_snapshot: room.baseSnapshot,
@@ -388,7 +483,7 @@ function createRelayServer(options = {}) {
         if (!room.initialized && room.packetHistory.length === 0) {
           room.baseSnapshot = String(parsed.text || '');
           room.initialized = true;
-          schedulePersist(roomCode, room);
+          schedulePersist(currentDocKey, room);
         }
         return;
       }
@@ -408,11 +503,12 @@ function createRelayServer(options = {}) {
         room.baseSnapshot = String(parsed.text || '');
         room.packetHistory = [];
         room.initialized = true;
-        schedulePersist(roomCode, room);
+        schedulePersist(currentDocKey, room);
 
         broadcastToRoom(room, {
           relay_cmd: 'base_reset',
           room_code: roomCode,
+          file_id: ws.meta.fileId,
           epoch: room.epoch,
           base_snapshot: room.baseSnapshot,
           current_offset: 0,
@@ -430,6 +526,7 @@ function createRelayServer(options = {}) {
           {
             relay_cmd: 'cursor',
             room_code: roomCode,
+            file_id: ws.meta.fileId,
             client_id: clientId,
             sub,
             name,
@@ -471,13 +568,14 @@ function createRelayServer(options = {}) {
 
         const seqId = room.packetHistory.length + 1;
         room.packetHistory.push(rawText);
-        schedulePersist(roomCode, room);
+        schedulePersist(currentDocKey, room);
 
         broadcastToRoom(
           room,
           {
             relay_seq: seqId,
             room_code: roomCode,
+            file_id: ws.meta.fileId,
             payload: parsed,
           },
           ws
@@ -493,10 +591,11 @@ function createRelayServer(options = {}) {
     });
 
     ws.on('close', () => {
+      memberSet.delete(ws);
       room.clients.delete(ws);
       room.lastActivityAt = Date.now();
       if (!silent) {
-        console.log(`[RELAY:${roomCode}] - '${name}' left. Peers=${room.clients.size}`);
+        console.log(`[RELAY:${roomCode}] - '${name}' left. Peers=${memberSet.size}`);
       }
       broadcastToRoom(room, {
         relay_cmd: 'cursor_leave',
@@ -509,9 +608,13 @@ function createRelayServer(options = {}) {
           clearTimeout(room.persistTimer);
           room.persistTimer = null;
         }
-        rooms.delete(roomCode);
+        rooms.delete(currentDocKey);
+      }
+
+      if (memberSet.size === 0) {
+        roomMemberships.delete(roomCode);
       } else {
-        broadcastPresence(room, roomCode);
+        broadcastPresence(roomCode);
       }
     });
   });

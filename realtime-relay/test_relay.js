@@ -265,6 +265,55 @@ async function runTests() {
     assert.strictEqual(eveSync.packets.length, 1);
     eveConn.ws.close();
 
+    // 6. Multi-file channel isolation (switch_file) & tree_updated broadcast
+    const fOwner = await connectClient(port3, ownerToken);
+    const fPeer = await connectClient(port3, charlieToken);
+    const fViewer = await connectClient(port3, viewerToken);
+
+    fOwner.ws.send(JSON.stringify({ relay_cmd: 'switch_file', file_id: 101 }));
+    assert.strictEqual((await fOwner.nextMessage((m) => m.relay_cmd === 'file_switched')).file_id, 101);
+    fOwner.ws.send(JSON.stringify({ relay_cmd: 'init_snapshot', text: 'file101' }));
+
+    fPeer.ws.send(JSON.stringify({ relay_cmd: 'switch_file', file_id: 202 }));
+    assert.strictEqual((await fPeer.nextMessage((m) => m.relay_cmd === 'file_switched')).file_id, 202);
+    fPeer.ws.send(JSON.stringify({ relay_cmd: 'init_snapshot', text: 'file202' }));
+
+    const c101 = new CRDTEngine('Alice', 4);
+    c101.loadBaseSnapshot('file101');
+    const op101 = c101.localInsert('X', 7);
+    fOwner.ws.send(JSON.stringify(op101));
+    await fOwner.nextMessage((m) => m.relay_cmd === 'ack');
+
+    // Sync on file 202 must NOT contain file 101's packet
+    fPeer.ws.send(JSON.stringify({ relay_cmd: 'sync', from_offset: 0 }));
+    const sync202 = await fPeer.nextMessage((m) => m.relay_cmd === 'sync_batch');
+    assert.strictEqual(sync202.file_id, 202);
+    assert.strictEqual(sync202.base_snapshot, 'file202');
+    assert.strictEqual(sync202.packets.length, 0);
+
+    // Switch peer to 101 -> receives file101 + op101
+    fPeer.ws.send(JSON.stringify({ relay_cmd: 'switch_file', file_id: 101 }));
+    assert.strictEqual((await fPeer.nextMessage((m) => m.relay_cmd === 'file_switched')).file_id, 101);
+    fPeer.ws.send(JSON.stringify({ relay_cmd: 'sync', from_offset: 0 }));
+    const sync101 = await fPeer.nextMessage((m) => m.relay_cmd === 'sync_batch');
+    assert.strictEqual(sync101.file_id, 101);
+    assert.strictEqual(sync101.base_snapshot, 'file101');
+    assert.strictEqual(sync101.packets.length, 1);
+
+    // Viewer rejected on tree_updated; owner broadcasts to room peers
+    fViewer.ws.send(JSON.stringify({ relay_cmd: 'tree_updated', action: 'create' }));
+    const treeErr = await fViewer.nextMessage((m) => m.relay_cmd === 'error');
+    assert.ok(treeErr.message.includes('Viewer'));
+
+    fOwner.ws.send(JSON.stringify({ relay_cmd: 'tree_updated', action: 'create' }));
+    const treeEvt = await fPeer.nextMessage((m) => m.relay_cmd === 'tree_updated');
+    assert.strictEqual(treeEvt.actor, 'Alice');
+    assert.strictEqual(treeEvt.action, 'create');
+
+    fOwner.ws.close();
+    fPeer.ws.close();
+    fViewer.ws.close();
+
     console.log('[OK] All WebSocket Relay integration tests passed!');
   } finally {
     await relay.stop();

@@ -126,7 +126,7 @@
 <!-- Modal Create Room -->
 <div class="modal fade" id="createRoomModal" tabindex="-1">
   <div class="modal-dialog">
-    <form class="modal-content" method="POST" action="<?= e(url('rooms/create')) ?>">
+    <form class="modal-content" method="POST" action="<?= e(url('rooms/create')) ?>" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="<?= e(Auth::csrfToken()) ?>" />
       <div class="modal-header">
         <h5 class="modal-title fw-bold">Tạo phòng cộng tác mới</h5>
@@ -134,14 +134,48 @@
       </div>
       <div class="modal-body">
         <div class="mb-3">
-          <label class="form-label fw-semibold">Tên phòng / Tên file dự án</label>
-          <input type="text" name="title" class="form-control" required placeholder="Ví dụ: Thực hành PHP MVC Tuần 10" />
+          <label class="form-label fw-semibold d-block">Import mã nguồn có sẵn <span class="text-muted fw-normal">(tùy chọn)</span></label>
+          <div class="btn-group btn-group-sm w-100 mb-2" role="group" aria-label="Chế độ import">
+            <input type="radio" class="btn-check" name="import_mode_ui" id="importModeFile" value="file" autocomplete="off" checked />
+            <label class="btn btn-outline-primary" for="importModeFile"><i class="bi bi-file-earmark-code me-1"></i>Import 1 file</label>
+
+            <input type="radio" class="btn-check" name="import_mode_ui" id="importModeFolder" value="folder" autocomplete="off" />
+            <label class="btn btn-outline-primary" for="importModeFolder"><i class="bi bi-folder-symlink me-1"></i>Import cả thư mục</label>
+          </div>
+
+          <div id="createRoomSingleFileWrap">
+            <input
+              type="file"
+              id="createRoomFileInput"
+              name="source_file"
+              class="form-control form-control-sm"
+              accept=".py,.js,.mjs,.cjs,.ts,.jsx,.tsx,.php,.cpp,.cc,.cxx,.c,.h,.hpp,.sql,.html,.htm,.css,.json,.xml,.md,.txt"
+            />
+            <div class="form-text">Tối đa 512 KB (UTF-8). Hệ thống tự điền tên phòng và chọn ngôn ngữ theo đuôi file.</div>
+          </div>
+
+          <div id="createRoomFolderWrap" class="d-none">
+            <input
+              type="file"
+              id="createRoomFolderInput"
+              class="form-control form-control-sm"
+              webkitdirectory
+              directory
+              multiple
+            />
+            <input type="hidden" id="createRoomFolderPayload" name="folder_files_json" value="" />
+            <div id="createRoomFolderStatus" class="form-text">Tối đa 60 file (512 KB/file, UTF-8). Tự bỏ qua <code>node_modules</code>, <code>.git</code>, <code>__pycache__</code>, <code>vendor</code>, <code>dist</code>, <code>build</code>...</div>
+          </div>
         </div>
         <div class="mb-3">
-          <label class="form-label fw-semibold">Ngôn ngữ lập trình</label>
-          <select name="language_id" class="form-select">
+          <label class="form-label fw-semibold" for="createRoomTitleInput">Tên phòng / Tên file dự án</label>
+          <input type="text" id="createRoomTitleInput" name="title" class="form-control" required placeholder="Ví dụ: Thực hành PHP MVC Tuần 10" />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold" for="createRoomLangSelect">Ngôn ngữ lập trình</label>
+          <select id="createRoomLangSelect" name="language_id" class="form-select">
             <?php foreach ($languages as $lang): ?>
-              <option value="<?= (int)$lang['id'] ?>"><?= e($lang['name']) ?> (<?= e($lang['file_ext']) ?>)</option>
+              <option value="<?= (int)$lang['id'] ?>" data-ext="<?= e(strtolower($lang['file_ext'])) ?>"><?= e($lang['name']) ?> (<?= e($lang['file_ext']) ?>)</option>
             <?php endforeach; ?>
           </select>
         </div>
@@ -159,7 +193,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Hủy</button>
-        <button type="submit" class="btn btn-primary fw-semibold">Tạo &amp; Mở Editor</button>
+        <button type="submit" id="createRoomSubmitBtn" class="btn btn-primary fw-semibold">Tạo &amp; Mở Editor</button>
       </div>
     </form>
   </div>
@@ -238,6 +272,218 @@ $(function () {
     $(this).addClass('active');
     currentScope = $(this).data('scope');
     fetchRooms();
+  });
+
+  // Auto-fill title & detect language when importing a single source file or folder in Create Room modal
+  var autoFilledTitle = '';
+  var SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', 'vendor', 'dist', 'build', '.vscode', '.idea', '.next']);
+  var MAX_IMPORT_BYTES = 512 * 1024;
+  var MAX_FOLDER_FILES = 60;
+  var MAX_FOLDER_JSON_BYTES = 5.5 * 1024 * 1024;
+  var defaultFolderHintHtml = 'Tối đa 60 file (512 KB/file, UTF-8). Tự bỏ qua <code>node_modules</code>, <code>.git</code>, <code>__pycache__</code>, <code>vendor</code>, <code>dist</code>, <code>build</code>...';
+  var extAliasMap = {
+    '.htm': '.html',
+    '.css': '.html',
+    '.c': '.cpp',
+    '.cc': '.cpp',
+    '.cxx': '.cpp',
+    '.h': '.cpp',
+    '.hpp': '.cpp',
+    '.ts': '.js',
+    '.mjs': '.js',
+    '.cjs': '.js',
+    '.jsx': '.js',
+    '.tsx': '.js'
+  };
+
+  function matchLangOptionByFilename(filename) {
+    var dotIdx = filename.lastIndexOf('.');
+    if (dotIdx === -1) return '';
+    var ext = filename.slice(dotIdx).toLowerCase();
+    var mappedExt = extAliasMap[ext] || ext;
+    var matchedVal = '';
+    $('#createRoomLangSelect option').each(function () {
+      var optExt = String($(this).data('ext') || '').toLowerCase();
+      if (optExt === ext || optExt === mappedExt) {
+        matchedVal = $(this).val();
+        return false;
+      }
+    });
+    return matchedVal;
+  }
+
+  function resetFolderImportState() {
+    $('#createRoomFolderInput').val('');
+    $('#createRoomFolderPayload').val('');
+    $('#createRoomFolderStatus').removeClass('text-success text-warning text-danger').html(defaultFolderHintHtml);
+    $('#createRoomSubmitBtn').prop('disabled', false).text('Tạo & Mở Editor');
+  }
+
+  function resetSingleFileImportState() {
+    $('#createRoomFileInput').val('');
+  }
+
+  $('input[name="import_mode_ui"]').on('change', function () {
+    var mode = $(this).val();
+    if (mode === 'folder') {
+      $('#createRoomSingleFileWrap').addClass('d-none');
+      $('#createRoomFolderWrap').removeClass('d-none');
+      resetSingleFileImportState();
+    } else {
+      $('#createRoomFolderWrap').addClass('d-none');
+      $('#createRoomSingleFileWrap').removeClass('d-none');
+      resetFolderImportState();
+    }
+  });
+
+  $('#createRoomModal').on('hidden.bs.modal', function () {
+    resetSingleFileImportState();
+    resetFolderImportState();
+    $('#importModeFile').prop('checked', true);
+    $('#createRoomFolderWrap').addClass('d-none');
+    $('#createRoomSingleFileWrap').removeClass('d-none');
+  });
+
+  $('#createRoomFileInput').on('change', function () {
+    var file = this.files && this.files[0];
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      alert('File quá lớn (tối đa 512 KB). Vui lòng chọn file mã nguồn nhỏ hơn.');
+      this.value = '';
+      return;
+    }
+
+    var \$title = $('#createRoomTitleInput');
+    var currentTitle = \$title.val().trim();
+    if (!currentTitle || currentTitle === autoFilledTitle) {
+      \$title.val(file.name);
+      autoFilledTitle = file.name;
+    }
+
+    var matchedVal = matchLangOptionByFilename(file.name);
+    if (matchedVal) {
+      $('#createRoomLangSelect').val(matchedVal);
+    }
+  });
+
+  $('#createRoomFolderInput').on('change', async function () {
+    var rawList = Array.from(this.files || []);
+    var \$payload = $('#createRoomFolderPayload');
+    var \$status = $('#createRoomFolderStatus');
+    var \$submit = $('#createRoomSubmitBtn');
+    \$payload.val('');
+    if (!rawList.length) {
+      \$status.removeClass('text-success text-warning text-danger').html(defaultFolderHintHtml);
+      return;
+    }
+
+    \$submit.prop('disabled', true).text('Đang đọc thư mục...');
+    \$status.removeClass('text-success text-warning text-danger').text('Đang lọc file mã nguồn hợp lệ...');
+
+    try {
+      var payloadFiles = [];
+      var skipped = 0;
+      var rootFolderName = '';
+      var totalJsonBytes = 2; // []
+      var langCounts = {};
+      var decoder = new TextDecoder('utf-8', { fatal: true });
+
+      for (var i = 0; i < rawList.length; i++) {
+        var file = rawList[i];
+        var rel = String(file.webkitRelativePath || file.name).replace(/\\\\/g, '/');
+        var parts = rel.split('/').filter(Boolean);
+        if (!rootFolderName && parts.length > 1) {
+          rootFolderName = parts[0];
+        }
+        if (parts.some(function (p, idx) { return idx < parts.length - 1 && SKIP_DIRS.has(p.toLowerCase()); })) {
+          skipped += 1;
+          continue;
+        }
+        if (file.size > MAX_IMPORT_BYTES) {
+          skipped += 1;
+          continue;
+        }
+        try {
+          var buf = await file.arrayBuffer();
+          var bytes = new Uint8Array(buf);
+          var hasNull = false;
+          for (var j = 0; j < bytes.length; j++) {
+            if (bytes[j] === 0) {
+              hasNull = true;
+              break;
+            }
+          }
+          if (hasNull) {
+            skipped += 1;
+            continue;
+          }
+          var text = decoder.decode(bytes);
+          if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+          text = text.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n');
+
+          var entry = { path: rel, content: text };
+          var entrySize = JSON.stringify(entry).length + 1;
+          if (totalJsonBytes + entrySize > MAX_FOLDER_JSON_BYTES) {
+            skipped += 1;
+            continue;
+          }
+          payloadFiles.push(entry);
+          totalJsonBytes += entrySize;
+
+          var langVal = matchLangOptionByFilename(file.name);
+          if (langVal) {
+            langCounts[langVal] = (langCounts[langVal] || 0) + 1;
+          }
+        } catch (_) {
+          skipped += 1;
+        }
+        if (payloadFiles.length >= MAX_FOLDER_FILES) {
+          skipped += (rawList.length - i - 1);
+          break;
+        }
+      }
+
+      if (!payloadFiles.length) {
+        \$payload.val('');
+        \$status.removeClass('text-success').addClass('text-warning')
+          .text('Không có file mã nguồn văn bản (UTF-8) hợp lệ nào trong thư mục đã chọn (đã bỏ qua ' + skipped + ' mục).');
+        return;
+      }
+
+      \$payload.val(JSON.stringify(payloadFiles));
+
+      if (rootFolderName) {
+        var \$title = $('#createRoomTitleInput');
+        var currentTitle = \$title.val().trim();
+        if (!currentTitle || currentTitle === autoFilledTitle) {
+          \$title.val(rootFolderName);
+          autoFilledTitle = rootFolderName;
+        }
+      }
+
+      var topLang = '';
+      var topCount = 0;
+      Object.keys(langCounts).forEach(function (k) {
+        if (langCounts[k] > topCount) {
+          topCount = langCounts[k];
+          topLang = k;
+        }
+      });
+      if (topLang) {
+        $('#createRoomLangSelect').val(topLang);
+      }
+
+      var folderLabel = rootFolderName ? (' "' + rootFolderName + '"') : '';
+      \$status.removeClass('text-warning text-danger').addClass('text-success')
+        .text('Đã chọn thư mục' + folderLabel + ': ' + payloadFiles.length + ' file hợp lệ'
+          + (skipped > 0 ? ' (bỏ qua ' + skipped + ' mục rác/nhị phân/vượt giới hạn).' : '.'));
+    } catch (err) {
+      \$payload.val('');
+      \$status.removeClass('text-success').addClass('text-danger')
+        .text('Không thể đọc thư mục đã chọn. Vui lòng thử lại.');
+    } finally {
+      \$submit.prop('disabled', false).text('Tạo & Mở Editor');
+    }
   });
 });
 </script>

@@ -9,6 +9,37 @@ define('APP_PATH', ROOT_PATH . DIRECTORY_SEPARATOR . 'app');
 define('PUBLIC_PATH', ROOT_PATH . DIRECTORY_SEPARATOR . 'public');
 define('STORAGE_PATH', ROOT_PATH . DIRECTORY_SEPARATOR . 'storage');
 
+// Lightweight .env loader (does not override existing environment variables)
+$envFilePath = ROOT_PATH . DIRECTORY_SEPARATOR . '.env';
+if (is_file($envFilePath) && is_readable($envFilePath)) {
+    $envLines = @file($envFilePath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if (is_array($envLines)) {
+        foreach ($envLines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                continue;
+            }
+            $eqPos = strpos($trimmed, '=');
+            if ($eqPos === false) {
+                continue;
+            }
+            $key = trim(substr($trimmed, 0, $eqPos));
+            $val = trim(substr($trimmed, $eqPos + 1));
+            if ($key === '' || !preg_match('/^[A-Z0-9_]+$/i', $key)) {
+                continue;
+            }
+            $len = strlen($val);
+            if ($len >= 2 && (($val[0] === '"' && $val[$len - 1] === '"') || ($val[0] === "'" && $val[$len - 1] === "'"))) {
+                $val = substr($val, 1, -1);
+            }
+            if (getenv($key) === false) {
+                putenv("{$key}={$val}");
+                $_ENV[$key] = $val;
+            }
+        }
+    }
+}
+
 // Tu dong nhan dien APP_URL (ho tro ca php -S 127.0.0.1:8000 va Apache WAMP virtual host/subfolder)
 if (!defined('APP_URL')) {
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
@@ -63,5 +94,9 @@ define('SMTP_USER', getenv('SMTP_USER') ?: '');
 define('SMTP_PASS', getenv('SMTP_PASS') ?: '');
 define('MAIL_FROM', getenv('MAIL_FROM') ?: 'noreply@codesync.local');
 define('MAIL_FROM_NAME', 'CodeSync Platform');
+
+// Cau hinh Hybrid AI Assistant (Google AI Studio / Gemini API; de trong -> fallback Offline Helper)
+define('GEMINI_API_KEY', trim((string)(getenv('GEMINI_API_KEY') ?: '')));
+define('GEMINI_MODEL', trim((string)(getenv('GEMINI_MODEL') ?: 'gemini-3.5-flash')));
 
 date_default_timezone_set('Asia/Ho_Chi_Minh');
